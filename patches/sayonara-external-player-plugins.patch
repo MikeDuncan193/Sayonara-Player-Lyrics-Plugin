@@ -1,0 +1,632 @@
+diff --git a/src/Application/Application.cpp b/src/Application/Application.cpp
+index 0e6008a..4196200 100644
+--- a/src/Application/Application.cpp
++++ b/src/Application/Application.cpp
+@@ -71,6 +71,7 @@
+ #include "Gui/Plugins/Engine/GUI_SpectrogramPainter.h"
+ #include "Gui/Plugins/Engine/GUI_Spectrum.h"
+ #include "Gui/Plugins/Engine/GUI_Speed.h"
++#include "Gui/Plugins/External/ExternalPluginLoader.h"
+ #include "Gui/Plugins/PlayerPluginHandler.h"
+ #include "Gui/Plugins/PlaylistChooser/GUI_PlaylistChooser.h"
+ #include "Gui/Plugins/SmartPlaylists/GuiSmartPlaylists.h"
+@@ -448,6 +449,8 @@ void Application::initPlugins()
+ 	m->playerPluginHandler->addPlugin(new GUI_Broadcast(m->playManager, m->engine));
+ 	m->playerPluginHandler->addPlugin(new GUI_Crossfader());
+ 	m->playerPluginHandler->addPlugin(new GUI_SpectrogramPainter(m->playManager));
++
++	PlayerPlugin::loadExternalPlugins(m->playerPluginHandler, m->playManager);
+ }
+ 
+ void Application::initSingleInstanceThread()
+diff --git a/src/Gui/Plugins/External/ExternalPlayerPlugin.cpp b/src/Gui/Plugins/External/ExternalPlayerPlugin.cpp
+new file mode 100644
+index 0000000..7ed472b
+--- /dev/null
++++ b/src/Gui/Plugins/External/ExternalPlayerPlugin.cpp
+@@ -0,0 +1,75 @@
++/* ExternalPlayerPlugin.cpp */
++
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++
++#include "Gui/Plugins/External/ExternalPlayerPlugin.h"
++
++#include "Gui/Plugins/External/Sdk/LiveLyricsPluginInterface.h"
++
++#include <QDebug>
++#include <QLabel>
++#include <QVBoxLayout>
++
++using Sayonara::LiveLyrics::PluginInterface;
++using PlayerPlugin::ExternalPlayerPlugin;
++
++ExternalPlayerPlugin::ExternalPlayerPlugin(PluginInterface* plugin,
++                                            Sayonara::LiveLyrics::PlaybackBridge* bridge,
++                                            QWidget* parent) :
++	PlayerPlugin::Base(parent),
++	mPlugin(plugin),
++	mBridge(bridge)
++{
++	setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
++	setMinimumHeight(340);
++}
++
++ExternalPlayerPlugin::~ExternalPlayerPlugin() = default;
++
++QString ExternalPlayerPlugin::name() const
++{
++	return mPlugin ? mPlugin->pluginId() : QStringLiteral("ExternalPlugin");
++}
++
++QString ExternalPlayerPlugin::displayName() const
++{
++	return mPlugin ? mPlugin->displayName() : QStringLiteral("External Plugin");
++}
++
++void ExternalPlayerPlugin::initUi()
++{
++	if(isUiInitialized())
++	{
++		return;
++	}
++
++	auto* layout = new QVBoxLayout(this);
++	layout->setContentsMargins(0, 0, 0, 0);
++	layout->setSpacing(0);
++
++	mContent = mPlugin ? mPlugin->createWidget(mBridge, this) : nullptr;
++	if(mContent)
++	{
++		mContent->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
++		layout->addWidget(mContent);
++		qInfo() << "Initialized external Sayonara plugin" << name();
++	}
++
++	else
++	{
++		auto* label = new QLabel(QStringLiteral("This plugin could not create its widget."), this);
++		label->setAlignment(Qt::AlignCenter);
++		label->setWordWrap(true);
++		layout->addWidget(label);
++	}
++
++	finalizeInitialization();
++}
++
++void ExternalPlayerPlugin::retranslate()
++{
++	if(mContent)
++	{
++		mContent->setAccessibleName(displayName());
++	}
++}
+diff --git a/src/Gui/Plugins/External/ExternalPlayerPlugin.h b/src/Gui/Plugins/External/ExternalPlayerPlugin.h
+new file mode 100644
+index 0000000..60c3e92
+--- /dev/null
++++ b/src/Gui/Plugins/External/ExternalPlayerPlugin.h
+@@ -0,0 +1,46 @@
++/* ExternalPlayerPlugin.h */
++
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++
++#pragma once
++
++#include "Gui/Plugins/PlayerPluginBase.h"
++
++class QWidget;
++
++namespace Sayonara::LiveLyrics
++{
++	class PlaybackBridge;
++	class PluginInterface;
++}
++
++namespace PlayerPlugin
++{
++	/**
++	 * Wraps a widget supplied by an external .so in a regular Sayonara plugin
++	 * pane.  All Sayonara-specific APIs stay on this host side; the plugin only
++	 * sees Sayonara::LiveLyrics::PlaybackBridge.
++	 */
++	class ExternalPlayerPlugin final :
++		public Base
++	{
++		Q_OBJECT
++
++		public:
++			ExternalPlayerPlugin(Sayonara::LiveLyrics::PluginInterface* plugin,
++			                     Sayonara::LiveLyrics::PlaybackBridge* bridge,
++			                     QWidget* parent = nullptr);
++			~ExternalPlayerPlugin() override;
++
++			[[nodiscard]] QString name() const override;
++			[[nodiscard]] QString displayName() const override;
++
++		private:
++			void initUi() override;
++			void retranslate() override;
++
++			Sayonara::LiveLyrics::PluginInterface* mPlugin;
++			Sayonara::LiveLyrics::PlaybackBridge* mBridge;
++			QWidget* mContent {nullptr};
++	};
++}
+diff --git a/src/Gui/Plugins/External/ExternalPluginLoader.cpp b/src/Gui/Plugins/External/ExternalPluginLoader.cpp
+new file mode 100644
+index 0000000..981c8f4
+--- /dev/null
++++ b/src/Gui/Plugins/External/ExternalPluginLoader.cpp
+@@ -0,0 +1,168 @@
++/* ExternalPluginLoader.cpp */
++
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++
++#include "Gui/Plugins/External/ExternalPluginLoader.h"
++
++#include "Gui/Plugins/External/ExternalPlayerPlugin.h"
++#include "Gui/Plugins/External/LiveLyricsBridge.h"
++#include "Gui/Plugins/External/Sdk/LiveLyricsPluginInterface.h"
++#include "Gui/Plugins/PlayerPluginHandler.h"
++
++#include <QCoreApplication>
++#include <QDebug>
++#include <QDir>
++#include <QFileInfo>
++#include <QJsonObject>
++#include <QLibraryInfo>
++#include <QPluginLoader>
++#include <QSet>
++#include <QStandardPaths>
++#include <QStringList>
++
++namespace
++{
++	QStringList pluginSearchPaths()
++	{
++		QStringList paths;
++
++		// An explicit override is the easiest way to develop a plugin against
++		// the build tree.  Use ':' as separator on Linux.
++		const auto environmentPaths = QString::fromLocal8Bit(qgetenv("SAYONARA_PLAYER_PLUGIN_PATH"));
++		if(!environmentPaths.trimmed().isEmpty())
++		{
++			paths << environmentPaths.split(QDir::listSeparator(), Qt::SkipEmptyParts);
++		}
++
++		const auto writableData = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
++		if(!writableData.isEmpty())
++		{
++			paths << writableData + QStringLiteral("/sayonara-player/plugins");
++			paths << QDir::cleanPath(writableData + QStringLiteral("/../lib/sayonara/plugins"));
++			paths << QDir::cleanPath(writableData + QStringLiteral("/../lib64/sayonara/plugins"));
++		}
++
++		// Also cover the common ~/.local prefix when XDG_DATA_HOME points
++		// somewhere else than ~/.local/share.
++		const auto homeDirectory = QDir::homePath();
++		if(!homeDirectory.isEmpty())
++		{
++			paths << homeDirectory + QStringLiteral("/.local/lib/sayonara/plugins");
++			paths << homeDirectory + QStringLiteral("/.local/lib64/sayonara/plugins");
++		}
++
++		for(const auto& dataRoot: QStandardPaths::standardLocations(QStandardPaths::GenericDataLocation))
++		{
++			paths << dataRoot + QStringLiteral("/sayonara-player/plugins");
++		}
++
++		const auto applicationDirectory = QCoreApplication::applicationDirPath();
++		paths << QDir::cleanPath(applicationDirectory + QStringLiteral("/../lib/sayonara/plugins"));
++		paths << QDir::cleanPath(applicationDirectory + QStringLiteral("/../lib64/sayonara/plugins"));
++
++		// Qt's multiarch library location (e.g. /usr/lib/x86_64-linux-gnu).
++		paths << QDir::cleanPath(
++			QLibraryInfo::location(QLibraryInfo::LibrariesPath) + QStringLiteral("/sayonara/plugins"));
++
++		paths << QStringLiteral("/usr/local/lib/sayonara/plugins");
++		paths << QStringLiteral("/usr/local/lib64/sayonara/plugins");
++		paths << QStringLiteral("/usr/lib/sayonara/plugins");
++		paths << QStringLiteral("/usr/lib64/sayonara/plugins");
++
++		QStringList uniquePaths;
++		QSet<QString> seenPaths;
++		for(auto path: paths)
++		{
++			path = QDir::cleanPath(path.trimmed());
++			while(path.size() > 1 && path.endsWith(QLatin1Char('/')))
++			{
++				path.chop(1);
++			}
++
++			if(!path.isEmpty() && !seenPaths.contains(path))
++			{
++				seenPaths.insert(path);
++				uniquePaths << path;
++			}
++		}
++
++		return uniquePaths;
++	}
++}
++
++namespace PlayerPlugin
++{
++	void loadExternalPlugins(Handler* handler, PlayManager* playManager)
++	{
++		if(!handler || !playManager)
++		{
++			return;
++		}
++
++		const auto interfaceId = QString::fromLatin1(SAYONARA_LIVE_LYRICS_PLUGIN_IID);
++
++		for(const auto& searchPath: pluginSearchPaths())
++		{
++			const QDir directory(searchPath);
++			if(!directory.exists())
++			{
++				continue;
++			}
++
++			const auto entries = directory.entryInfoList(QDir::Files | QDir::Readable, QDir::Name);
++			for(const auto& entry: entries)
++			{
++				const auto suffix = entry.suffix().toLower();
++				if(suffix != QLatin1String("so") && suffix != QLatin1String("dylib") &&
++				   suffix != QLatin1String("dll"))
++				{
++					continue;
++				}
++
++				// The loader object is kept alive as a child of the handler.
++				// It also owns the QObject returned by QPluginLoader::instance().
++				auto* loader = new QPluginLoader(entry.absoluteFilePath(), handler);
++				const auto metadata = loader->metaData();
++				if(metadata.value(QStringLiteral("IID")).toString() != interfaceId)
++				{
++					loader->deleteLater();
++					continue;
++				}
++
++				auto* instance = loader->instance();
++				if(!instance)
++				{
++					qWarning() << "Could not load Sayonara plugin" << entry.absoluteFilePath()
++					           << ":" << loader->errorString();
++					loader->deleteLater();
++					continue;
++				}
++
++				auto* plugin = qobject_cast<Sayonara::LiveLyrics::PluginInterface*>(instance);
++				if(!plugin)
++				{
++					qWarning() << "Ignoring plugin with an incompatible interface:"
++					           << entry.absoluteFilePath();
++					loader->unload();
++					loader->deleteLater();
++					continue;
++				}
++
++				const auto pluginId = plugin->pluginId().trimmed();
++				if(pluginId.isEmpty() || handler->findPlugin(pluginId))
++				{
++					qWarning() << "Ignoring plugin with a missing or duplicate id:"
++					           << entry.absoluteFilePath();
++					loader->unload();
++					loader->deleteLater();
++					continue;
++				}
++
++				auto* bridge = new Sayonara::LiveLyrics::SayonaraPlaybackBridge(playManager, handler);
++				handler->addPlugin(new ExternalPlayerPlugin(plugin, bridge));
++				qInfo() << "Loaded external Sayonara plugin" << pluginId << "from"
++				        << entry.absoluteFilePath();
++			}
++		}
++	}
++}
+diff --git a/src/Gui/Plugins/External/ExternalPluginLoader.h b/src/Gui/Plugins/External/ExternalPluginLoader.h
+new file mode 100644
+index 0000000..e49e909
+--- /dev/null
++++ b/src/Gui/Plugins/External/ExternalPluginLoader.h
+@@ -0,0 +1,18 @@
++/* ExternalPluginLoader.h */
++
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++
++#pragma once
++
++class PlayManager;
++
++namespace PlayerPlugin
++{
++	class Handler;
++
++	/**
++	 * Discover shared libraries implementing Sayonara::LiveLyrics::PluginInterface
++	 * and add them as regular PlayerPlugin::Base entries.
++	 */
++	void loadExternalPlugins(Handler* handler, PlayManager* playManager);
++}
+diff --git a/src/Gui/Plugins/External/LiveLyricsBridge.cpp b/src/Gui/Plugins/External/LiveLyricsBridge.cpp
+new file mode 100644
+index 0000000..2a0a27e
+--- /dev/null
++++ b/src/Gui/Plugins/External/LiveLyricsBridge.cpp
+@@ -0,0 +1,107 @@
++/* LiveLyricsBridge.cpp */
++
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++
++#include "Gui/Plugins/External/LiveLyricsBridge.h"
++
++#include "Components/PlayManager/PlayManager.h"
++#include "Utils/MetaData/MetaData.h"
++
++#include <algorithm>
++
++namespace
++{
++	Sayonara::LiveLyrics::PlaybackState mapPlayState(const PlayState state)
++	{
++		switch(state)
++		{
++			case PlayState::Playing:
++				return Sayonara::LiveLyrics::Playing;
++
++			case PlayState::Paused:
++				return Sayonara::LiveLyrics::Paused;
++
++			case PlayState::Stopped:
++			case PlayState::FirstStartup:
++			default:
++				return Sayonara::LiveLyrics::Stopped;
++		}
++	}
++}
++
++namespace Sayonara::LiveLyrics
++{
++	SayonaraPlaybackBridge::SayonaraPlaybackBridge(PlayManager* playManager, QObject* parent) :
++		PlaybackBridge(parent),
++		mPlayManager(playManager)
++	{
++		if(!mPlayManager)
++		{
++			return;
++		}
++
++		connect(mPlayManager, &PlayManager::sigCurrentTrackChanged, this,
++		        [this](const MetaData& /*track*/) { emit trackChanged(); });
++
++		connect(mPlayManager, &PlayManager::sigCurrentMetadataChanged, this,
++		        [this]() { emit trackChanged(); });
++
++		connect(mPlayManager, &PlayManager::sigDurationChangedMs, this,
++		        [this]() { emit trackChanged(); });
++
++		connect(mPlayManager, &PlayManager::sigPositionChangedMs, this,
++		        [this](const MilliSeconds positionMs) { emit positionChanged(static_cast<qint64>(positionMs)); });
++
++		connect(mPlayManager, &PlayManager::sigPlaystateChanged, this,
++		        [this](const PlayState state) {
++			        emit playbackStateChanged(static_cast<int>(mapPlayState(state)));
++		        });
++	}
++
++	QString SayonaraPlaybackBridge::title() const
++	{
++		return mPlayManager ? mPlayManager->currentTrack().title() : QString();
++	}
++
++	QString SayonaraPlaybackBridge::artist() const
++	{
++		return mPlayManager ? mPlayManager->currentTrack().artist() : QString();
++	}
++
++	QString SayonaraPlaybackBridge::album() const
++	{
++		return mPlayManager ? mPlayManager->currentTrack().album() : QString();
++	}
++
++	QString SayonaraPlaybackBridge::filePath() const
++	{
++		return mPlayManager ? mPlayManager->currentTrack().filepath() : QString();
++	}
++
++	qint64 SayonaraPlaybackBridge::durationMs() const
++	{
++		return mPlayManager
++		       ? std::max<qint64>(0, mPlayManager->currentTrack().durationMs())
++		       : 0;
++	}
++
++	qint64 SayonaraPlaybackBridge::positionMs() const
++	{
++		return mPlayManager
++		       ? std::max<qint64>(0, mPlayManager->currentPositionMs())
++		       : 0;
++	}
++
++	PlaybackState SayonaraPlaybackBridge::playbackState() const
++	{
++		return mPlayManager ? mapPlayState(mPlayManager->playstate()) : Stopped;
++	}
++
++	void SayonaraPlaybackBridge::seek(const qint64 positionMs)
++	{
++		if(mPlayManager)
++		{
++			mPlayManager->seekAbsoluteMs(static_cast<MilliSeconds>(std::max<qint64>(0, positionMs)));
++		}
++	}
++}
+diff --git a/src/Gui/Plugins/External/LiveLyricsBridge.h b/src/Gui/Plugins/External/LiveLyricsBridge.h
+new file mode 100644
+index 0000000..d98279c
+--- /dev/null
++++ b/src/Gui/Plugins/External/LiveLyricsBridge.h
+@@ -0,0 +1,39 @@
++/* LiveLyricsBridge.h */
++
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++
++#pragma once
++
++#include "Gui/Plugins/External/Sdk/LiveLyricsHost.h"
++
++class PlayManager;
++
++namespace Sayonara::LiveLyrics
++{
++	/**
++	 * Adapts Sayonara's PlayManager to the small, stable SDK interface used by
++	 * third-party widgets.  It is parented to PlayerPlugin::Handler and lives
++	 * as long as the loaded plugin.
++	 */
++	class SayonaraPlaybackBridge final :
++		public PlaybackBridge
++	{
++		Q_OBJECT
++
++		public:
++			explicit SayonaraPlaybackBridge(PlayManager* playManager, QObject* parent = nullptr);
++
++			[[nodiscard]] QString title() const override;
++			[[nodiscard]] QString artist() const override;
++			[[nodiscard]] QString album() const override;
++			[[nodiscard]] QString filePath() const override;
++			[[nodiscard]] qint64 durationMs() const override;
++			[[nodiscard]] qint64 positionMs() const override;
++			[[nodiscard]] PlaybackState playbackState() const override;
++
++			void seek(qint64 positionMs) override;
++
++		private:
++			PlayManager* mPlayManager;
++	};
++}
+diff --git a/src/Gui/Plugins/External/Sdk/LiveLyricsHost.h b/src/Gui/Plugins/External/Sdk/LiveLyricsHost.h
+new file mode 100644
+index 0000000..11ab1d7
+--- /dev/null
++++ b/src/Gui/Plugins/External/Sdk/LiveLyricsHost.h
+@@ -0,0 +1,68 @@
++/*
++ * Sayonara Live Lyrics — host/plugin boundary.
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * This header is compiled into both Sayonara Player (the host side) and the
++ * plugin.  It deliberately uses only QtCore types so that the boundary does
++ * not depend on Sayonara's internal C++ classes.
++ */
++
++#pragma once
++
++#include <QObject>
++#include <QString>
++#include <QtGlobal>
++
++namespace Sayonara::LiveLyrics
++{
++	enum PlaybackState
++	{
++		Stopped = 0,
++		Playing = 1,
++		Paused = 2
++	};
++
++	/**
++	 * Read-only view of Sayonara's current playback plus the one action a
++	 * lyrics view needs: seeking to the start of a clicked line.
++	 *
++	 * All methods are called from the GUI thread.  The host emits the signals
++	 * below whenever the corresponding player state changes.
++	 */
++	class PlaybackBridge :
++		public QObject
++	{
++		Q_OBJECT
++
++		public:
++			explicit PlaybackBridge(QObject* parent = nullptr) :
++				QObject(parent) {}
++
++			~PlaybackBridge() override = default;
++
++			[[nodiscard]] virtual QString title() const = 0;
++			[[nodiscard]] virtual QString artist() const = 0;
++			[[nodiscard]] virtual QString album() const = 0;
++
++			/** Absolute path of the current local file, or an empty string. */
++			[[nodiscard]] virtual QString filePath() const = 0;
++
++			[[nodiscard]] virtual qint64 durationMs() const = 0;
++			[[nodiscard]] virtual qint64 positionMs() const = 0;
++			[[nodiscard]] virtual PlaybackState playbackState() const = 0;
++
++			/** Seek to an absolute position in the current track. */
++			virtual void seek(qint64 positionMs) = 0;
++
++		signals:
++			void trackChanged();
++			void positionChanged(qint64 positionMs);
++
++			/**
++			 * One of the values in PlaybackState.  An int keeps the signal ABI
++			 * free of custom metatype registrations.
++			 */
++			void playbackStateChanged(int state);
++	};
++}
+diff --git a/src/Gui/Plugins/External/Sdk/LiveLyricsPluginInterface.h b/src/Gui/Plugins/External/Sdk/LiveLyricsPluginInterface.h
+new file mode 100644
+index 0000000..9d30886
+--- /dev/null
++++ b/src/Gui/Plugins/External/Sdk/LiveLyricsPluginInterface.h
+@@ -0,0 +1,42 @@
++/*
++ * Sayonara Live Lyrics — Qt plugin interface.
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * Sayonara 1.12 has no public loader for third-party PlayerPlugin widgets.
++ * The minimal loader in patches/ discovers shared libraries implementing this
++ * interface and wraps the returned widget in a regular Sayonara plugin pane.
++ */
++
++#pragma once
++
++#include <QWidget>
++#include <QtPlugin>
++
++namespace Sayonara::LiveLyrics
++{
++	class PlaybackBridge;
++
++	class PluginInterface
++	{
++		public:
++			virtual ~PluginInterface() = default;
++
++			/** Stable identifier used by Sayonara for its "last shown plugin" setting. */
++			[[nodiscard]] virtual QString pluginId() const = 0;
++
++			/** Name shown in Sayonara's Plugins menu and pane header. */
++			[[nodiscard]] virtual QString displayName() const = 0;
++
++			/**
++			 * Create the plugin's widget.  The returned widget must use
++			 * @p parent as its QWidget parent but the bridge is owned by the
++			 * host and outlives the widget.
++			 */
++			virtual QWidget* createWidget(PlaybackBridge* bridge, QWidget* parent) = 0;
++	};
++}
++
++#define SAYONARA_LIVE_LYRICS_PLUGIN_IID "com.sayonara-player.plugins.LiveLyrics/1.0"
++
++Q_DECLARE_INTERFACE(Sayonara::LiveLyrics::PluginInterface, SAYONARA_LIVE_LYRICS_PLUGIN_IID)
