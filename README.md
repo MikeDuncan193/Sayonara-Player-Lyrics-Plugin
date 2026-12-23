@@ -1,3 +1,5 @@
+**简体中文** | [English](README.en.md)
+
 # Sayonara Live Lyrics · 实时歌词
 
 为 [Sayonara Player](https://sayonara-player.com/) 编写的实时歌词插件：跟随播放进度高亮当前歌词、平滑滚动，并从本地 `.lrc` 或 [LRCLIB](https://lrclib.net/) 获取同步歌词。
