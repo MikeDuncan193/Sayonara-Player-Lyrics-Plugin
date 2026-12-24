@@ -119,7 +119,7 @@ cmake --install build --prefix "$HOME/.local"
 - `[offset:N]` 遵循 LRC 约定：**正值让歌词更早出现**（内部使用 `timestamp - N`）。界面上的手动偏移相反：`+0.5s` 让歌词更晚出现；两者互不冲突。
 - 时长来自 `PlayManager::currentTrack().durationMs()`，用于精确匹配和最后一句的进度。
 - 在线缓存位于 `QStandardPaths::CacheLocation/sayonara-live-lyrics/<sha1>.json`，有效期 30 天；每个缓存对应标题/艺人/专辑/时长（秒）的指纹。
-- LRCLIB 的 `User-Agent` 默认为 `SayonaraLiveLyrics/1.0.0 (Sayonara Player plugin)`。打包者可通过 `SAYONARA_LYRICS_USER_AGENT` 覆盖为带项目主页或联系方式的标识（[LRCLIB 的客户端标识要求](https://lrclib.net/docs)）。
+- LRCLIB 的 `User-Agent` 默认为 `SayonaraLiveLyrics/1.0.1 (Sayonara Player plugin)`。打包者可通过 `SAYONARA_LYRICS_USER_AGENT` 覆盖为带项目主页或联系方式的标识（[LRCLIB 的客户端标识要求](https://lrclib.net/docs)）。
 - 请求顺序严格串行；两次请求至少间隔 250 ms；15 秒超时；`429` 时解析 `Retry-After`（秒数或 HTTP 日期），冷却期内不再发出请求。
 - 搜索不到时会自动尝试 `track_name` + `artist_name` 的搜索端点，并优先选择带 `syncedLyrics`、标题/艺人吻合且时长差 ≤ 2 秒的记录。
 

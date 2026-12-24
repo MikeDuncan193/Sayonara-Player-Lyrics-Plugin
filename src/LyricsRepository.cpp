@@ -25,7 +25,7 @@
 #include <limits>
 
 #ifndef SAYONARA_LIVE_LYRICS_VERSION
-#define SAYONARA_LIVE_LYRICS_VERSION "1.0.0"
+#define SAYONARA_LIVE_LYRICS_VERSION "1.0.1"
 #endif
 
 namespace Sayonara::LiveLyrics

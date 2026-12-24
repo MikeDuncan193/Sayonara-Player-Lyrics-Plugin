@@ -121,7 +121,7 @@ The lyrics source and “Synced / Plain text” status appear in the badge at th
 - `[offset:N]` follows the LRC convention: **a positive value makes lyrics appear earlier** (internally using `timestamp - N`). The manual offset in the UI works the other way: `+0.5s` makes lyrics appear later. The two do not conflict.
 - Duration comes from `PlayManager::currentTrack().durationMs()` and is used for exact matching and the last line's progress.
 - The online cache lives at `QStandardPaths::CacheLocation/sayonara-live-lyrics/<sha1>.json` and is valid for 30 days; each cache file is keyed by a fingerprint of title/artist/album/duration (seconds).
-- LRCLIB's `User-Agent` defaults to `SayonaraLiveLyrics/1.0.0 (Sayonara Player plugin)`. Packagers can override it with `SAYONARA_LYRICS_USER_AGENT` using an identifier that includes a project homepage or contact information ([LRCLIB's client identification requirements](https://lrclib.net/docs)).
+- LRCLIB's `User-Agent` defaults to `SayonaraLiveLyrics/1.0.1 (Sayonara Player plugin)`. Packagers can override it with `SAYONARA_LYRICS_USER_AGENT` using an identifier that includes a project homepage or contact information ([LRCLIB's client identification requirements](https://lrclib.net/docs)).
 - Requests are strictly sequential; at least 250 ms between requests; 15-second timeout; on `429`, `Retry-After` (seconds or HTTP date) is parsed and no requests are sent during the cooldown.
 - If the exact match fails, the plugin automatically tries the `track_name` + `artist_name` search endpoint and prefers records with `syncedLyrics`, matching title/artist, and a duration difference of ≤ 2 seconds.
 
