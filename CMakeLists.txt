@@ -1,11 +1,12 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(SayonaraLiveLyrics VERSION 1.1.0 LANGUAGES CXX)
+project(SayonaraLiveLyrics VERSION 1.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTORCC ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 option(BUILD_PREVIEW "Build the standalone demo/rendering preview" OFF)
@@ -27,6 +28,7 @@ find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Core Widgets Network)
 message(STATUS "Building Sayonara Live Lyrics against Qt ${QT_VERSION_MAJOR}")
 
 add_library(sayonara_live_lyrics_core STATIC
+	data/live_lyrics_resources.qrc
 	sdk/LiveLyricsHost.h
 	src/LrcDocument.cpp
 	src/LrcDocument.h

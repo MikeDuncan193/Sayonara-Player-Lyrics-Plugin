@@ -1,14 +1,42 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "LrcParser.h"
+#include "LiveLyricsHost.h"
+#include "LyricsWidget.h"
 #include "LyricsView.h"
 
 #include <QApplication>
+#include <QDir>
+#include <QFile>
 #include <QImage>
 #include <QPalette>
+#include <QTemporaryDir>
 #include <QTest>
+#include <QToolButton>
 
 using namespace Sayonara::LiveLyrics;
+
+namespace
+{
+	class DummyPlaybackBridge final :
+		public PlaybackBridge
+	{
+		public:
+			QString titleText;
+			QString artistText;
+			QString albumText;
+			QString filePathText;
+
+			QString title() const override { return titleText; }
+			QString artist() const override { return artistText; }
+			QString album() const override { return albumText; }
+			QString filePath() const override { return filePathText; }
+			qint64 durationMs() const override { return 0; }
+			qint64 positionMs() const override { return 0; }
+			PlaybackState playbackState() const override { return Stopped; }
+			void seek(qint64 /*positionMs*/) override {}
+	};
+}
 
 class TestLyricsView :
 	public QObject
@@ -17,6 +45,7 @@ class TestLyricsView :
 
 	private slots:
 		void longActiveLineWrapsWithoutOverlapping();
+		void statusBadgeReturnsToTopRightWithSourceSuffix();
 };
 
 void TestLyricsView::longActiveLineWrapsWithoutOverlapping()
@@ -86,6 +115,41 @@ void TestLyricsView::longActiveLineWrapsWithoutOverlapping()
 	QVERIFY2(darkRows >= 30,
 	         qPrintable(QStringLiteral("Expected the wrapped lyric to occupy at least 30 rows, got %1")
 	                    .arg(darkRows)));
+}
+
+void TestLyricsView::statusBadgeReturnsToTopRightWithSourceSuffix()
+{
+	QTemporaryDir directory;
+	QVERIFY(directory.isValid());
+
+	const auto audioPath = directory.filePath(QStringLiteral("Song.flac"));
+	QFile lyrics(directory.filePath(QStringLiteral("Song.lrc")));
+	QVERIFY(lyrics.open(QIODevice::WriteOnly));
+	lyrics.write("[00:01.00]First line\n[00:02.00]Second line\n");
+	lyrics.close();
+
+	DummyPlaybackBridge bridge;
+	bridge.titleText = QStringLiteral("Song");
+	bridge.artistText = QStringLiteral("Artist");
+	bridge.filePathText = audioPath;
+
+	LyricsWidget widget(&bridge);
+	widget.setFixedSize(340, 350);
+	widget.show();
+	QTest::qWait(30);
+	QCoreApplication::processEvents();
+
+	QVERIFY2(widget.findChildren<QToolButton*>().isEmpty(),
+	         "The five lyric action buttons should be removed");
+
+	const auto* badge = widget.findChild<QWidget*>(QStringLiteral("lyricsStatusBadge"));
+	QVERIFY2(badge != nullptr, "Missing lyrics status badge");
+	QCOMPARE(badge->accessibleName(), QStringLiteral("同步歌词 · 本地"));
+
+	const QRect badgeRect(badge->mapTo(&widget, QPoint(0, 0)), badge->size());
+	QVERIFY2(widget.rect().contains(badgeRect), "The status badge is clipped");
+	QVERIFY2(badgeRect.left() > widget.width() / 2, "The status badge should be at the top right");
+	QVERIFY2(badgeRect.top() < 24, "The status badge should be at the top");
 }
 
 QTEST_MAIN(TestLyricsView)

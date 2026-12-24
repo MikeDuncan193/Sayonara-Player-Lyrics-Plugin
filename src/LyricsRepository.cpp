@@ -9,6 +9,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QJsonDocument>
 #include <QJsonParseError>
 #include <QNetworkAccessManager>
@@ -20,13 +21,19 @@
 #include <QTimer>
 #include <QUrlQuery>
 #include <QVariant>
+#include <QVector>
 
 #include <cmath>
 #include <limits>
 
 #ifndef SAYONARA_LIVE_LYRICS_VERSION
-#define SAYONARA_LIVE_LYRICS_VERSION "1.1.0"
+#define SAYONARA_LIVE_LYRICS_VERSION "1.2.0"
 #endif
+
+static void initLiveLyricsResource()
+{
+	Q_INIT_RESOURCE(live_lyrics_resources);
+}
 
 namespace Sayonara::LiveLyrics
 {
@@ -79,6 +86,116 @@ namespace Sayonara::LiveLyrics
 			}
 
 			return compact.toCaseFolded();
+		}
+
+		const QHash<uint, QVector<uint>>& traditionalToSimplifiedCharacters()
+		{
+			static const auto variants = []() {
+				QHash<uint, QVector<uint>> table;
+				initLiveLyricsResource();
+
+				QFile file(QStringLiteral(":/live-lyrics/opencc/TSCharacters.txt"));
+				if(!file.open(QIODevice::ReadOnly))
+				{
+					return table;
+				}
+
+				while(!file.atEnd())
+				{
+					const auto line = QString::fromUtf8(file.readLine()).trimmed();
+					if(line.isEmpty() || line.startsWith(QLatin1Char('#')))
+					{
+						continue;
+					}
+
+					const auto separator = line.indexOf(QLatin1Char('\t'));
+					if(separator <= 0)
+					{
+						continue;
+					}
+
+					const auto source = line.left(separator).toUcs4();
+					if(source.size() != 1)
+					{
+						continue;
+					}
+
+					QVector<uint> simplified;
+					const auto values = line.mid(separator + 1).split(QLatin1Char(' '), Qt::SkipEmptyParts);
+					for(const auto& value: values)
+					{
+						const auto characters = value.toUcs4();
+						if(characters.size() == 1)
+						{
+							simplified.append(characters.first());
+						}
+					}
+
+					if(!simplified.isEmpty())
+					{
+						table.insert(source.first(), simplified);
+					}
+				}
+
+				return table;
+			}();
+
+			return variants;
+		}
+
+		bool charactersMatch(const uint lhs, const uint rhs)
+		{
+			if(lhs == rhs)
+			{
+				return true;
+			}
+
+			const auto& table = traditionalToSimplifiedCharacters();
+			const auto lhsVariants = table.constFind(lhs);
+			const auto rhsVariants = table.constFind(rhs);
+
+			if(lhsVariants != table.cend() && lhsVariants->contains(rhs))
+			{
+				return true;
+			}
+
+			if(rhsVariants != table.cend() && rhsVariants->contains(lhs))
+			{
+				return true;
+			}
+
+			if(lhsVariants != table.cend() && rhsVariants != table.cend())
+			{
+				for(const auto candidate: *lhsVariants)
+				{
+					if(rhsVariants->contains(candidate))
+					{
+						return true;
+					}
+				}
+			}
+
+			return false;
+		}
+
+		bool lyricsNamesMatch(const QString& left, const QString& right)
+		{
+			const auto lhs = normalizedLyricsName(left).toUcs4();
+			const auto rhs = normalizedLyricsName(right).toUcs4();
+			if(lhs.size() != rhs.size())
+			{
+				return false;
+			}
+
+			for(int i = 0; i < lhs.size(); ++i)
+			{
+				if(!charactersMatch(lhs.at(i), rhs.at(i)))
+				{
+					return false;
+				}
+			}
+
+			return true;
 		}
 
 		QUrl lookupUrl(const QString& path, const QList<QPair<QString, QString>>& parameters)
@@ -581,26 +698,38 @@ namespace Sayonara::LiveLyrics
 			}
 		}
 
-		// Metadata-based sidecars: "Artist - Title.lrc" and
-		// "Title - Artist.lrc".  NFKC, dash normalisation, whitespace removal
-		// and case folding make the comparison tolerant of common naming
-		// variations without doing fuzzy or title-only matching.
+		// Metadata-based sidecars: "Artist - Title.lrc", "Title - Artist.lrc",
+		// and a bare "Title.lrc".  NFKC, dash normalisation, whitespace
+		// removal, case folding and simplified/traditional character
+		// equivalence make the comparison tolerant of common naming
+		// variations.  A title-only candidate is used last, after the more
+		// specific artist-title forms.
 		const auto title = effectiveTitle(track);
 		const auto artist = usableArtist(track);
-		QStringList metadataKeys;
-		if(!title.isEmpty() && !artist.isEmpty())
+		QStringList metadataNames;
+		if(!title.isEmpty())
 		{
-			const auto titleKey = normalizedLyricsName(title);
-			const auto artistKey = normalizedLyricsName(artist);
-			if(!titleKey.isEmpty() && !artistKey.isEmpty())
+			if(!artist.isEmpty())
 			{
-				metadataKeys << artistKey + QLatin1Char('-') + titleKey
-				             << titleKey + QLatin1Char('-') + artistKey;
-				metadataKeys.removeDuplicates();
+				metadataNames << artist + QStringLiteral(" - ") + title
+				              << title + QStringLiteral(" - ") + artist;
 			}
+
+			metadataNames << title;
+
+			// If embedded tags differ from a clean "Artist - Title" audio
+			// filename, still try its title part for a title-only sidecar.
+			const auto normalizedStem = normalizedLyricsName(baseName);
+			const auto separator = normalizedStem.indexOf(QLatin1Char('-'));
+			if(separator > 0 && separator + 1 < normalizedStem.size())
+			{
+				metadataNames << normalizedStem.mid(separator + 1);
+			}
+
+			metadataNames.removeDuplicates();
 		}
 
-		for(const auto& key: metadataKeys)
+		for(const auto& name: metadataNames)
 		{
 			for(const auto& entry: entries)
 			{
@@ -611,7 +740,7 @@ namespace Sayonara::LiveLyrics
 
 				auto stem = entry.fileName();
 				stem.chop(4);
-				if(normalizedLyricsName(stem) == key)
+				if(lyricsNamesMatch(stem, name))
 				{
 					return entry.absoluteFilePath();
 				}

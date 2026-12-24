@@ -3,41 +3,24 @@
 #include "LyricsWidget.h"
 
 #include "LiveLyricsHost.h"
-#include "LrcParser.h"
 #include "LyricsRepository.h"
 #include "LyricsTypes.h"
 #include "LyricsView.h"
 
-#include <QDir>
 #include <QElapsedTimer>
-#include <QFile>
-#include <QFileDialog>
-#include <QFileInfo>
 #include <QFontMetrics>
-#include <QHBoxLayout>
-#include <QMessageBox>
 #include <QPainter>
 #include <QPalette>
-#include <QPushButton>
-#include <QSettings>
-#include <QStandardPaths>
 #include <QTimer>
-#include <QToolButton>
-#include <QToolTip>
 #include <QVBoxLayout>
 
 #include <algorithm>
-#include <cmath>
 #include <memory>
 
 namespace Sayonara::LiveLyrics
 {
 	namespace
 	{
-		constexpr int OffsetStepMs = 500;
-		constexpr int MaxOffsetMs = 60000;
-		constexpr qint64 MaxLocalLyricsBytes = 2 * 1024 * 1024;
-
 		class BadgeLabel final :
 			public QWidget
 		{
@@ -48,6 +31,7 @@ namespace Sayonara::LiveLyrics
 					auto badgeFont = font();
 					badgeFont.setPixelSize(11);
 					setFont(badgeFont);
+					setObjectName(QStringLiteral("lyricsStatusBadge"));
 					setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
 				}
 
@@ -99,20 +83,6 @@ namespace Sayonara::LiveLyrics
 			private:
 				QString m_text;
 		};
-
-		QToolButton* makeTextButton(QWidget* parent, const QString& text, const QString& tooltip,
-		                            const QString& accessibleName)
-		{
-			auto* button = new QToolButton(parent);
-			button->setText(text);
-			button->setToolTip(tooltip);
-			button->setAccessibleName(accessibleName);
-			button->setToolButtonStyle(Qt::ToolButtonTextOnly);
-			button->setAutoRaise(true);
-			button->setFocusPolicy(Qt::TabFocus);
-			button->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-			return button;
-		}
 	}
 
 	struct LyricsWidget::Private
@@ -121,25 +91,16 @@ namespace Sayonara::LiveLyrics
 		LyricsRepository* repository {nullptr};
 		LyricsView* view {nullptr};
 		BadgeLabel* badge {nullptr};
-		QToolButton* earlierButton {nullptr};
-		QToolButton* laterButton {nullptr};
-		QToolButton* offsetResetButton {nullptr};
-		QToolButton* refreshButton {nullptr};
-		QToolButton* localFileButton {nullptr};
 		QTimer* timer {nullptr};
-		std::unique_ptr<QSettings> settings;
 
 		TrackMetadata track;
 		LyricsDocument document;
 		QString source;
 		QString signature;
-		QString offsetKey;
 
-		qint64 offsetMs {0};
 		qint64 anchorPositionMs {0};
 		QElapsedTimer anchorClock;
 		bool playing {false};
-		bool loading {false};
 
 		[[nodiscard]] TrackMetadata readTrack() const
 		{
@@ -185,62 +146,6 @@ namespace Sayonara::LiveLyrics
 			badge->setToolTip(tooltip.isEmpty() ? text : tooltip);
 		}
 
-		[[nodiscard]] qint64 loadOffset() const
-		{
-			if(offsetKey.isEmpty() || !settings)
-			{
-				return 0;
-			}
-
-			const auto stored = settings->value(QStringLiteral("offsets/") + offsetKey, 0).toLongLong();
-			return std::clamp<qint64>(stored, -MaxOffsetMs, MaxOffsetMs);
-		}
-
-		void saveOffset() const
-		{
-			if(offsetKey.isEmpty() || !settings)
-			{
-				return;
-			}
-
-			settings->setValue(QStringLiteral("offsets/") + offsetKey, offsetMs);
-			settings->sync();
-		}
-
-		void updateOffsetUi()
-		{
-			const auto seconds = static_cast<double>(std::abs(offsetMs)) / 1000.0;
-			const auto sign = (offsetMs > 0)
-			                  ? QStringLiteral("+")
-			                  : ((offsetMs < 0) ? QStringLiteral("−") : QString());
-			const auto text = QStringLiteral("偏移 %1%2s").arg(sign).arg(seconds, 0, 'f', 1);
-			const auto timed = hasTimedDocument();
-
-			offsetResetButton->setText(text);
-			offsetResetButton->setToolTip(timed
-			                              ? QStringLiteral("歌词偏移 %1；点击可归零").arg(text.mid(3))
-			                              : QStringLiteral("同步歌词加载后可以微调时间偏移"));
-			offsetResetButton->setAccessibleName(QStringLiteral("%1，点击归零").arg(text));
-			offsetResetButton->setEnabled(timed);
-
-			earlierButton->setEnabled(timed);
-			laterButton->setEnabled(timed);
-			earlierButton->setToolTip(timed
-			                          ? QStringLiteral("让歌词提前 0.5 秒（当前%1）").arg(text)
-			                          : QStringLiteral("同步歌词加载后可用"));
-			laterButton->setToolTip(timed
-			                        ? QStringLiteral("让歌词延后 0.5 秒（当前%1）").arg(text)
-			                        : QStringLiteral("同步歌词加载后可用"));
-		}
-
-		void updateControls()
-		{
-			const auto hasTrack = track.isValid();
-			refreshButton->setEnabled(hasTrack && !loading);
-			localFileButton->setEnabled(hasTrack);
-			updateOffsetUi();
-		}
-
 		void updateSourceBadge()
 		{
 			auto text = document.isTimed() ? QStringLiteral("同步歌词") : QStringLiteral("纯文本歌词");
@@ -265,17 +170,15 @@ namespace Sayonara::LiveLyrics
 		{
 			document = newDocument;
 			source = newSource;
-			loading = false;
 
 			view->setDocument(document);
-			view->setPositionMs(positionNow() - offsetMs);
+			view->setPositionMs(positionNow());
 			view->advanceFrame();
 			updateSourceBadge();
-			updateControls();
 			owner->update();
 		}
 
-		void refreshTrack(LyricsWidget* /*owner*/, const bool force)
+		void refreshTrack(const bool force)
 		{
 			if(!bridge)
 			{
@@ -294,9 +197,6 @@ namespace Sayonara::LiveLyrics
 			track = newTrack;
 			document = LyricsDocument();
 			source.clear();
-			loading = false;
-			offsetMs = 0;
-			offsetKey = track.isValid() ? trackIdentityKey(track) : QString();
 			anchorPositionMs = std::max<qint64>(0, bridge->positionMs());
 			anchorClock.restart();
 			playing = (bridge->playbackState() == Playing);
@@ -309,26 +209,18 @@ namespace Sayonara::LiveLyrics
 				view->setState(LyricsView::State::Idle, QStringLiteral("等待播放音乐"),
 				               QStringLiteral("在 Sayonara 中播放一首歌，歌词会自动同步显示在这里。"));
 				setBadge(QStringLiteral("等待播放"), QStringLiteral("播放歌曲后会自动搜索歌词"));
-				updateControls();
 				return;
 			}
 
-			offsetMs = loadOffset();
-			updateOffsetUi();
-
-			loading = true;
 			view->setState(LyricsView::State::Loading, QStringLiteral("正在寻找歌词…"),
-			               QStringLiteral("先检查歌曲旁的同名 .lrc 文件，再查询 LRCLIB 在线歌词库。"));
+			               QStringLiteral("先检查歌曲旁的 .lrc 文件，再查询 LRCLIB 在线歌词库。"));
 			setBadge(QStringLiteral("正在搜索…"), QStringLiteral("正在检查本地 LRC 并查询 LRCLIB"));
-			updateControls();
 
 			repository->requestLyrics(track, false);
 		}
 
 		void handleResult(LyricsWidget* owner, const LyricsResult& result)
 		{
-			loading = false;
-
 			if(result.ok)
 			{
 				applyDocument(owner, result.document, result.source);
@@ -337,19 +229,9 @@ namespace Sayonara::LiveLyrics
 
 			if(document.isValid())
 			{
-				// A manual refresh failed: keep the lyrics already on screen.
 				setBadge(QStringLiteral("刷新失败"), result.message);
-				updateControls();
-				if(owner->isVisible())
-				{
-					QToolTip::showText(
-						refreshButton->mapToGlobal(QPoint(refreshButton->width() / 2, refreshButton->height())),
-						result.message, refreshButton);
-				}
 				return;
 			}
-
-			updateControls();
 
 			if(result.error == LyricsError::NotFound || result.error == LyricsError::Instrumental ||
 			   result.error == LyricsError::NoTrack)
@@ -358,7 +240,7 @@ namespace Sayonara::LiveLyrics
 				                                               : QStringLiteral("暂无歌词"),
 				         result.message);
 				view->setState(LyricsView::State::Empty, QStringLiteral("暂无歌词"),
-				               result.message + QStringLiteral("\n\n可以把同名 .lrc 文件放在歌曲旁边，或点击“本地文件”手动选择。"));
+				               result.message + QStringLiteral("\n\n可以把 .lrc 文件放在歌曲旁边，并命名为“歌手 - 歌曲名.lrc”或“歌曲名.lrc”。"));
 				return;
 			}
 
@@ -366,104 +248,13 @@ namespace Sayonara::LiveLyrics
 			{
 				setBadge(QStringLiteral("请求过于频繁"), result.message);
 				view->setState(LyricsView::State::Error, QStringLiteral("请稍等片刻"),
-				               result.message + QStringLiteral("\n\nLRCLIB 的请求冷却结束后，再点击“重新匹配”。"));
+				               result.message + QStringLiteral("\n\nLRCLIB 的请求冷却结束后，重新播放这首歌或切换歌曲后再试。"));
 				return;
 			}
 
 			setBadge(QStringLiteral("加载失败"), result.message);
 			view->setState(LyricsView::State::Error, QStringLiteral("歌词加载失败"),
-			               result.message + QStringLiteral("\n\n点击“重新匹配”再试一次。"));
-		}
-
-		void refreshClicked(LyricsWidget* /*owner*/)
-		{
-			if(!track.isValid() || loading)
-			{
-				return;
-			}
-
-			loading = true;
-			setBadge(QStringLiteral("正在重新匹配…"), QStringLiteral("正在绕过本地缓存，重新查询 LRCLIB"));
-			updateControls();
-
-			if(!document.isValid())
-			{
-				view->setState(LyricsView::State::Loading, QStringLiteral("正在重新匹配歌词…"),
-				               QStringLiteral("正在查询 LRCLIB 在线歌词库。"));
-			}
-
-			repository->requestLyrics(track, true);
-		}
-
-		void chooseLocalFile(LyricsWidget* owner)
-		{
-			if(!track.isValid())
-			{
-				return;
-			}
-
-			auto startDirectory = QFileInfo(track.filePath).absolutePath();
-			if(startDirectory.isEmpty() || !QDir(startDirectory).exists())
-			{
-				startDirectory = QStandardPaths::writableLocation(QStandardPaths::MusicLocation);
-			}
-
-			const auto path = QFileDialog::getOpenFileName(
-				owner, QStringLiteral("选择 LRC 歌词文件"), startDirectory,
-				QStringLiteral("歌词文件 (*.lrc *.LRC *.txt);;所有文件 (*)"));
-			if(path.isEmpty())
-			{
-				return;
-			}
-
-			QFile file(path);
-			if(!file.open(QIODevice::ReadOnly))
-			{
-				QMessageBox::warning(owner, QStringLiteral("实时歌词"),
-				                     QStringLiteral("无法读取这个歌词文件：\n%1").arg(path));
-				return;
-			}
-
-			if(file.size() > MaxLocalLyricsBytes)
-			{
-				file.close();
-				QMessageBox::warning(owner, QStringLiteral("实时歌词"),
-				                     QStringLiteral("这个歌词文件超过 2 MB，无法加载。"));
-				return;
-			}
-
-			const auto parsed = LrcParser::parse(file.readAll(), track.durationMs);
-			file.close();
-			if(!parsed.isValid())
-			{
-				QMessageBox::warning(owner, QStringLiteral("实时歌词"),
-				                     QStringLiteral("没有在这个文件里找到可显示的歌词：\n%1").arg(path));
-				return;
-			}
-
-			repository->cancel();
-			applyDocument(owner, parsed, QStringLiteral("本地文件 · %1").arg(QFileInfo(path).fileName()));
-		}
-
-		void changeOffset(LyricsWidget* owner, const int deltaMs)
-		{
-			if(!hasTimedDocument())
-			{
-				return;
-			}
-
-			const auto changed = std::clamp<qint64>(offsetMs + deltaMs, -MaxOffsetMs, MaxOffsetMs);
-			if(changed == offsetMs)
-			{
-				return;
-			}
-
-			offsetMs = changed;
-			saveOffset();
-			updateOffsetUi();
-			view->setPositionMs(positionNow() - offsetMs);
-			view->advanceFrame();
-			owner->update();
+			               result.message + QStringLiteral("\n\n重新播放这首歌或切换歌曲后可再次尝试。"));
 		}
 
 		void activateLine(LyricsWidget* owner, const int lineIndex)
@@ -473,7 +264,7 @@ namespace Sayonara::LiveLyrics
 				return;
 			}
 
-			auto target = document.lines().at(lineIndex).startMs + offsetMs;
+			auto target = document.lines().at(lineIndex).startMs;
 			target = std::max<qint64>(0, target);
 			if(track.durationMs > 0)
 			{
@@ -513,52 +304,6 @@ namespace Sayonara::LiveLyrics
 		d->view->setMinimumHeight(180);
 		root->addWidget(d->view, 1);
 
-		auto* footerLayout = new QHBoxLayout();
-		footerLayout->setContentsMargins(0, 0, 0, 0);
-		footerLayout->setSpacing(2);
-
-		d->earlierButton = makeTextButton(this, QStringLiteral("−0.5s"),
-		                                  QStringLiteral("让歌词提前 0.5 秒"),
-		                                  QStringLiteral("歌词提前半秒"));
-		d->offsetResetButton = makeTextButton(this, QStringLiteral("偏移 0.0 s"),
-		                                      QStringLiteral("点击将歌词偏移归零"),
-		                                      QStringLiteral("歌词时间偏移，点击归零"));
-		d->laterButton = makeTextButton(this, QStringLiteral("+0.5s"),
-		                                QStringLiteral("让歌词延后 0.5 秒"),
-		                                QStringLiteral("歌词延后半秒"));
-
-		footerLayout->addWidget(d->earlierButton);
-		footerLayout->addWidget(d->offsetResetButton);
-		footerLayout->addWidget(d->laterButton);
-		footerLayout->addStretch(1);
-
-		d->refreshButton = makeTextButton(this, QStringLiteral("重新匹配"),
-		                                  QStringLiteral("忽略缓存，重新搜索这首歌的歌词"),
-		                                  QStringLiteral("重新匹配歌词"));
-		d->localFileButton = makeTextButton(this, QStringLiteral("本地文件"),
-		                                    QStringLiteral("手动选择一首 .lrc 或纯文本歌词"),
-		                                    QStringLiteral("选择本地歌词文件"));
-		footerLayout->addWidget(d->refreshButton);
-		footerLayout->addWidget(d->localFileButton);
-		root->addLayout(footerLayout);
-
-		auto footerFont = font();
-		footerFont.setPixelSize(12);
-		for(auto* button: {d->earlierButton, d->offsetResetButton, d->laterButton,
-		                  d->refreshButton, d->localFileButton})
-		{
-			button->setFont(footerFont);
-		}
-
-		auto settingsDirectory = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
-		if(settingsDirectory.isEmpty())
-		{
-			settingsDirectory = QDir::homePath() + QStringLiteral("/.config/sayonara-live-lyrics");
-		}
-		QDir().mkpath(settingsDirectory);
-		d->settings = std::make_unique<QSettings>(
-			settingsDirectory + QStringLiteral("/live-lyrics.ini"), QSettings::IniFormat);
-
 		d->repository = new LyricsRepository(this);
 		d->timer = new QTimer(this);
 		d->timer->setInterval(40);
@@ -572,41 +317,22 @@ namespace Sayonara::LiveLyrics
 		connect(d->timer, &QTimer::timeout, this, [this]() {
 			if(d->playing && d->track.isValid())
 			{
-				d->view->setPositionMs(d->positionNow() - d->offsetMs);
+				d->view->setPositionMs(d->positionNow());
 			}
 			d->view->advanceFrame();
-		});
-
-		connect(d->earlierButton, &QToolButton::clicked, this, [this]() {
-			d->changeOffset(this, -OffsetStepMs);
-		});
-		connect(d->laterButton, &QToolButton::clicked, this, [this]() {
-			d->changeOffset(this, OffsetStepMs);
-		});
-		connect(d->offsetResetButton, &QToolButton::clicked, this, [this]() {
-			if(d->offsetMs != 0)
-			{
-				d->changeOffset(this, static_cast<int>(-d->offsetMs));
-			}
-		});
-		connect(d->refreshButton, &QToolButton::clicked, this, [this]() {
-			d->refreshClicked(this);
-		});
-		connect(d->localFileButton, &QToolButton::clicked, this, [this]() {
-			d->chooseLocalFile(this);
 		});
 
 		if(bridge)
 		{
 			connect(bridge, &PlaybackBridge::trackChanged, this, [this]() {
-				d->refreshTrack(this, false);
+				d->refreshTrack(false);
 			});
 			connect(bridge, &PlaybackBridge::positionChanged, this, [this](const qint64 positionMs) {
 				d->anchorPositionMs = std::max<qint64>(0, positionMs);
 				d->anchorClock.restart();
 				if(d->document.isValid())
 				{
-					d->view->setPositionMs(d->anchorPositionMs - d->offsetMs);
+					d->view->setPositionMs(d->anchorPositionMs);
 				}
 			});
 			connect(bridge, &PlaybackBridge::playbackStateChanged, this, [this](const int state) {
@@ -615,10 +341,10 @@ namespace Sayonara::LiveLyrics
 				d->playing = (state == Playing);
 				if(d->document.isValid())
 				{
-					d->view->setPositionMs(d->anchorPositionMs - d->offsetMs);
+					d->view->setPositionMs(d->anchorPositionMs);
 				}
 			});
-			d->refreshTrack(this, true);
+			d->refreshTrack(true);
 		}
 
 		else
@@ -626,7 +352,6 @@ namespace Sayonara::LiveLyrics
 			d->view->setState(LyricsView::State::Error, QStringLiteral("插件初始化失败"),
 			                  QStringLiteral("宿主没有提供播放状态接口。"));
 			d->setBadge(QStringLiteral("不可用"), QStringLiteral("播放状态接口缺失"));
-			d->updateControls();
 		}
 	}
 

@@ -326,6 +326,11 @@ class TestCore :
 			auto track = makeTrack(QStringLiteral("夜曲"), QStringLiteral("周杰伦"), 0);
 			track.filePath = directory.filePath(QStringLiteral("track.flac"));
 
+			// A bare title sidecar is the least specific candidate.
+			const auto titleOnly = directory.filePath(QStringLiteral("夜曲.lrc"));
+			QVERIFY(writeLrc(titleOnly));
+			QCOMPARE(LyricsRepository::findLocalLyricsFile(track), titleOnly);
+
 			const auto artistFirst = directory.filePath(QStringLiteral("周杰伦 - 夜曲.LRC"));
 			QVERIFY(writeLrc(artistFirst));
 			QCOMPARE(LyricsRepository::findLocalLyricsFile(track), artistFirst);
@@ -358,6 +363,38 @@ class TestCore :
 				QStringLiteral("theweeknd-blindinglights.LRC"));
 			QVERIFY(writeLrc(compact));
 			QCOMPARE(LyricsRepository::findLocalLyricsFile(latinTrack), compact);
+
+			// Simplified metadata must also match a traditional sidecar
+			// filename, and the reverse direction.
+			QTemporaryDir traditionalDirectory;
+			QVERIFY(traditionalDirectory.isValid());
+			auto simplifiedTrack = makeTrack(QStringLiteral("后来"), QStringLiteral("刘若英"), 0);
+			simplifiedTrack.filePath = traditionalDirectory.filePath(QStringLiteral("track.flac"));
+			const auto traditionalFilename = traditionalDirectory.filePath(
+				QStringLiteral("劉若英 - 後來.lrc"));
+			QVERIFY(writeLrc(traditionalFilename));
+			QCOMPARE(LyricsRepository::findLocalLyricsFile(simplifiedTrack), traditionalFilename);
+
+			QTemporaryDir simplifiedDirectory;
+			QVERIFY(simplifiedDirectory.isValid());
+			auto traditionalTrack = makeTrack(QStringLiteral("後來"), QStringLiteral("劉若英"), 0);
+			traditionalTrack.filePath = simplifiedDirectory.filePath(QStringLiteral("track.flac"));
+			const auto simplifiedFilename = simplifiedDirectory.filePath(
+				QStringLiteral("刘若英 - 后来.lrc"));
+			QVERIFY(writeLrc(simplifiedFilename));
+			QCOMPARE(LyricsRepository::findLocalLyricsFile(traditionalTrack), simplifiedFilename);
+
+			// If embedded tags do not match the "Artist - Title" audio
+			// filename, its title part still resolves a bare title sidecar.
+			QTemporaryDir fallbackDirectory;
+			QVERIFY(fallbackDirectory.isValid());
+			auto fallbackTrack = makeTrack(QStringLiteral("夜曲 (Album Version)"),
+			                               QStringLiteral("周杰伦"), 0);
+			fallbackTrack.filePath = fallbackDirectory.filePath(
+				QStringLiteral("周杰伦 - 夜曲.flac"));
+			const auto fallbackTitle = fallbackDirectory.filePath(QStringLiteral("夜曲.lrc"));
+			QVERIFY(writeLrc(fallbackTitle));
+			QCOMPARE(LyricsRepository::findLocalLyricsFile(fallbackTrack), fallbackTitle);
 		}
 
 		void repositoryReturnsLocalLyricsSynchronously()
