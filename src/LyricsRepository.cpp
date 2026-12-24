@@ -25,7 +25,7 @@
 #include <limits>
 
 #ifndef SAYONARA_LIVE_LYRICS_VERSION
-#define SAYONARA_LIVE_LYRICS_VERSION "1.0.1"
+#define SAYONARA_LIVE_LYRICS_VERSION "1.1.0"
 #endif
 
 namespace Sayonara::LiveLyrics
@@ -56,6 +56,29 @@ namespace Sayonara::LiveLyrics
 			}
 
 			return value;
+		}
+
+		QString normalizedLyricsName(QString value)
+		{
+			value = value.normalized(QString::NormalizationForm_KC);
+
+			QString compact;
+			compact.reserve(value.size());
+			for(const auto character: value)
+			{
+				const auto code = character.unicode();
+				if((code >= 0x2010 && code <= 0x2015) || code == 0x2212 || code == 0xFF0D)
+				{
+					compact.append(QLatin1Char('-'));
+				}
+
+				else if(!character.isSpace())
+				{
+					compact.append(character);
+				}
+			}
+
+			return compact.toCaseFolded();
 		}
 
 		QUrl lookupUrl(const QString& path, const QList<QPair<QString, QString>>& parameters)
@@ -521,8 +544,9 @@ namespace Sayonara::LiveLyrics
 			});
 	}
 
-	QString LyricsRepository::findLocalLyricsFile(const QString& audioFilePath)
+	QString LyricsRepository::findLocalLyricsFile(const TrackMetadata& track)
 	{
+		const auto audioFilePath = track.filePath;
 		if(audioFilePath.trimmed().isEmpty())
 		{
 			return {};
@@ -551,6 +575,43 @@ namespace Sayonara::LiveLyrics
 			for(const auto& entry: entries)
 			{
 				if(entry.fileName().compare(candidate, Qt::CaseInsensitive) == 0)
+				{
+					return entry.absoluteFilePath();
+				}
+			}
+		}
+
+		// Metadata-based sidecars: "Artist - Title.lrc" and
+		// "Title - Artist.lrc".  NFKC, dash normalisation, whitespace removal
+		// and case folding make the comparison tolerant of common naming
+		// variations without doing fuzzy or title-only matching.
+		const auto title = effectiveTitle(track);
+		const auto artist = usableArtist(track);
+		QStringList metadataKeys;
+		if(!title.isEmpty() && !artist.isEmpty())
+		{
+			const auto titleKey = normalizedLyricsName(title);
+			const auto artistKey = normalizedLyricsName(artist);
+			if(!titleKey.isEmpty() && !artistKey.isEmpty())
+			{
+				metadataKeys << artistKey + QLatin1Char('-') + titleKey
+				             << titleKey + QLatin1Char('-') + artistKey;
+				metadataKeys.removeDuplicates();
+			}
+		}
+
+		for(const auto& key: metadataKeys)
+		{
+			for(const auto& entry: entries)
+			{
+				if(entry.suffix().compare(QStringLiteral("lrc"), Qt::CaseInsensitive) != 0)
+				{
+					continue;
+				}
+
+				auto stem = entry.fileName();
+				stem.chop(4);
+				if(normalizedLyricsName(stem) == key)
 				{
 					return entry.absoluteFilePath();
 				}
@@ -676,7 +737,7 @@ namespace Sayonara::LiveLyrics
 
 		if(!forceOnline)
 		{
-			const auto localFile = findLocalLyricsFile(track.filePath);
+			const auto localFile = findLocalLyricsFile(track);
 			if(!localFile.isEmpty())
 			{
 				QFile file(localFile);

@@ -15,7 +15,6 @@
 #include <QFileInfo>
 #include <QFontMetrics>
 #include <QHBoxLayout>
-#include <QLabel>
 #include <QMessageBox>
 #include <QPainter>
 #include <QPalette>
@@ -38,55 +37,6 @@ namespace Sayonara::LiveLyrics
 		constexpr int OffsetStepMs = 500;
 		constexpr int MaxOffsetMs = 60000;
 		constexpr qint64 MaxLocalLyricsBytes = 2 * 1024 * 1024;
-
-		QString shownArtist(const QString& raw)
-		{
-			const auto value = raw.trimmed();
-			const auto folded = value.toCaseFolded();
-			if(value.isEmpty() || folded == QLatin1String("unknown") ||
-			   folded == QLatin1String("unknown artist") || value == QStringLiteral("未知艺术家") ||
-			   value == QStringLiteral("未知歌手"))
-			{
-				return {};
-			}
-
-			return value;
-		}
-
-		class ElidedLabel final :
-			public QLabel
-		{
-			public:
-				explicit ElidedLabel(QWidget* parent = nullptr) :
-					QLabel(parent)
-				{
-					setTextFormat(Qt::PlainText);
-					setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
-				}
-
-				QSize minimumSizeHint() const override
-				{
-					return {0, QLabel::minimumSizeHint().height()};
-				}
-
-				QSize sizeHint() const override
-				{
-					auto hint = QLabel::sizeHint();
-					hint.setWidth(std::min(hint.width(), 360));
-					return hint;
-				}
-
-			protected:
-				void paintEvent(QPaintEvent* /*event*/) override
-				{
-					QPainter painter(this);
-					painter.setRenderHint(QPainter::TextAntialiasing, true);
-					painter.setFont(font());
-					painter.setPen(palette().color(foregroundRole()));
-					const auto shown = fontMetrics().elidedText(text(), Qt::ElideRight, width());
-					painter.drawText(rect(), Qt::AlignLeft | Qt::AlignVCenter, shown);
-				}
-		};
 
 		class BadgeLabel final :
 			public QWidget
@@ -170,8 +120,6 @@ namespace Sayonara::LiveLyrics
 		PlaybackBridge* bridge {nullptr};
 		LyricsRepository* repository {nullptr};
 		LyricsView* view {nullptr};
-		ElidedLabel* titleLabel {nullptr};
-		ElidedLabel* artistLabel {nullptr};
 		BadgeLabel* badge {nullptr};
 		QToolButton* earlierButton {nullptr};
 		QToolButton* laterButton {nullptr};
@@ -235,37 +183,6 @@ namespace Sayonara::LiveLyrics
 		{
 			badge->setText(text);
 			badge->setToolTip(tooltip.isEmpty() ? text : tooltip);
-		}
-
-		void updateTrackHeader()
-		{
-			if(!track.isValid())
-			{
-				titleLabel->setText(QStringLiteral("未在播放"));
-				titleLabel->setToolTip(QString());
-				titleLabel->setAccessibleName(QStringLiteral("当前没有正在播放的歌曲"));
-				artistLabel->setText(QStringLiteral("在 Sayonara 中播放一首歌"));
-				artistLabel->setToolTip(QString());
-				return;
-			}
-
-			const auto title = effectiveTitle(track);
-			auto subtitle = shownArtist(track.artist);
-			if(subtitle.isEmpty())
-			{
-				subtitle = QStringLiteral("未知艺术家");
-			}
-			if(!track.album.isEmpty())
-			{
-				subtitle += QStringLiteral(" · ") + track.album;
-			}
-
-			titleLabel->setText(title);
-			titleLabel->setToolTip(title);
-			titleLabel->setAccessibleName(QStringLiteral("正在播放：%1").arg(title));
-			artistLabel->setText(subtitle);
-			artistLabel->setToolTip(subtitle);
-			artistLabel->setAccessibleName(QStringLiteral("艺人及专辑：%1").arg(subtitle));
 		}
 
 		[[nodiscard]] qint64 loadOffset() const
@@ -385,7 +302,6 @@ namespace Sayonara::LiveLyrics
 			playing = (bridge->playbackState() == Playing);
 
 			view->clearDocument();
-			updateTrackHeader();
 
 			if(!track.isValid())
 			{
@@ -590,35 +506,8 @@ namespace Sayonara::LiveLyrics
 		root->setContentsMargins(12, 10, 12, 8);
 		root->setSpacing(8);
 
-		auto* headerLayout = new QHBoxLayout();
-		headerLayout->setContentsMargins(0, 0, 0, 0);
-		headerLayout->setSpacing(8);
-
-		auto* textLayout = new QVBoxLayout();
-		textLayout->setContentsMargins(0, 0, 0, 0);
-		textLayout->setSpacing(1);
-
-		d->titleLabel = new ElidedLabel(this);
-		auto titleFont = d->titleLabel->font();
-		titleFont.setPixelSize(16);
-		titleFont.setBold(true);
-		d->titleLabel->setFont(titleFont);
-		d->titleLabel->setMinimumHeight(titleFont.pixelSize() + 8);
-
-		d->artistLabel = new ElidedLabel(this);
-		auto artistFont = d->artistLabel->font();
-		artistFont.setPixelSize(12);
-		d->artistLabel->setFont(artistFont);
-		d->artistLabel->setForegroundRole(QPalette::PlaceholderText);
-		d->artistLabel->setMinimumHeight(artistFont.pixelSize() + 6);
-
-		textLayout->addWidget(d->titleLabel);
-		textLayout->addWidget(d->artistLabel);
-		headerLayout->addLayout(textLayout, 1);
-
 		d->badge = new BadgeLabel(this);
-		headerLayout->addWidget(d->badge, 0, Qt::AlignTop);
-		root->addLayout(headerLayout);
+		root->addWidget(d->badge, 0, Qt::AlignRight);
 
 		d->view = new LyricsView(this);
 		d->view->setMinimumHeight(180);
@@ -734,7 +623,6 @@ namespace Sayonara::LiveLyrics
 
 		else
 		{
-			d->updateTrackHeader();
 			d->view->setState(LyricsView::State::Error, QStringLiteral("插件初始化失败"),
 			                  QStringLiteral("宿主没有提供播放状态接口。"));
 			d->setBadge(QStringLiteral("不可用"), QStringLiteral("播放状态接口缺失"));

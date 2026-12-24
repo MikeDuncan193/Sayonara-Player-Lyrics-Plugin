@@ -170,7 +170,7 @@ int main(int argc, char** argv)
 {
 	QApplication app(argc, argv);
 	app.setApplicationName(QStringLiteral("sayonara-live-lyrics-preview"));
-	app.setApplicationVersion(QStringLiteral("1.0.1"));
+	app.setApplicationVersion(QStringLiteral("1.1.0"));
 	app.setOrganizationName(QStringLiteral("SayonaraLiveLyrics"));
 
 	if(auto* fusion = QStyleFactory::create(QStringLiteral("Fusion")))

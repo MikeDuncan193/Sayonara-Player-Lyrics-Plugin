@@ -15,7 +15,8 @@ namespace Sayonara::LiveLyrics
 {
 	/**
 	 * Resolves lyrics in this order:
-	 *   1. a sidecar .lrc next to the audio file (unless forceOnline),
+	 *   1. a sidecar .lrc next to the audio file — exact-name first, then
+	 *      metadata-based "Artist - Title" / "Title - Artist" (unless forceOnline),
 	 *   2. a recent LRCLIB cache entry (unless forceOnline),
 	 *   3. LRCLIB's exact-match endpoint, then its search endpoint.
 	 *
@@ -37,7 +38,12 @@ namespace Sayonara::LiveLyrics
 
 			[[nodiscard]] static QUrl exactLookupUrl(const TrackMetadata& track);
 			[[nodiscard]] static QUrl searchLookupUrl(const TrackMetadata& track);
-			[[nodiscard]] static QString findLocalLyricsFile(const QString& audioFilePath);
+
+			/**
+			 * Find a .lrc beside the audio file, preferring an exact audio-name
+			 * match and then normalised "Artist - Title" / "Title - Artist" forms.
+			 */
+			[[nodiscard]] static QString findLocalLyricsFile(const TrackMetadata& track);
 			[[nodiscard]] static QString userAgent();
 
 			/**

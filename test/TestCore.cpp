@@ -298,8 +298,66 @@ class TestCore :
 			lyrics.write("[00:01.00]Found it");
 			lyrics.close();
 
-			QCOMPARE(LyricsRepository::findLocalLyricsFile(audioPath), sidecar);
-			QVERIFY(LyricsRepository::findLocalLyricsFile(directory.filePath(QStringLiteral("missing.mp3"))).isEmpty());
+			auto track = makeTrack(QStringLiteral("My Song"), QStringLiteral("Artist"));
+			track.filePath = audioPath;
+			QCOMPARE(LyricsRepository::findLocalLyricsFile(track), sidecar);
+
+			track.filePath = directory.filePath(QStringLiteral("missing.mp3"));
+			QVERIFY(LyricsRepository::findLocalLyricsFile(track).isEmpty());
+		}
+
+		void findsSidecarsNamedByArtistAndTitle()
+		{
+			const auto writeLrc = [](const QString& path) {
+				QFile file(path);
+				if(!file.open(QIODevice::WriteOnly))
+				{
+					return false;
+				}
+
+				file.write("[00:01.00]Found it");
+				file.close();
+				return true;
+			};
+
+			QTemporaryDir directory;
+			QVERIFY(directory.isValid());
+
+			auto track = makeTrack(QStringLiteral("夜曲"), QStringLiteral("周杰伦"), 0);
+			track.filePath = directory.filePath(QStringLiteral("track.flac"));
+
+			const auto artistFirst = directory.filePath(QStringLiteral("周杰伦 - 夜曲.LRC"));
+			QVERIFY(writeLrc(artistFirst));
+			QCOMPARE(LyricsRepository::findLocalLyricsFile(track), artistFirst);
+
+			// Both metadata-based orders exist: prefer "artist-title".
+			const auto titleFirst = directory.filePath(QStringLiteral("夜曲 – 周杰伦.lrc"));
+			QVERIFY(writeLrc(titleFirst));
+			QCOMPARE(LyricsRepository::findLocalLyricsFile(track), artistFirst);
+
+			// An audio-name sidecar still has the highest priority.
+			const auto exactSidecar = directory.filePath(QStringLiteral("track.lrc"));
+			QVERIFY(writeLrc(exactSidecar));
+			QCOMPARE(LyricsRepository::findLocalLyricsFile(track), exactSidecar);
+
+			QTemporaryDir reversedDirectory;
+			QVERIFY(reversedDirectory.isValid());
+			auto reversedTrack = makeTrack(QStringLiteral("夜曲"), QStringLiteral("周杰伦"), 0);
+			reversedTrack.filePath = reversedDirectory.filePath(QStringLiteral("track.flac"));
+			const auto reversed = reversedDirectory.filePath(QStringLiteral("夜曲 – 周杰伦.lrc"));
+			QVERIFY(writeLrc(reversed));
+			QCOMPARE(LyricsRepository::findLocalLyricsFile(reversedTrack), reversed);
+
+			// NFKC/case folding and whitespace-insensitive matching also cover
+			// Latin metadata names and an en-dash separator.
+			QTemporaryDir latinDirectory;
+			QVERIFY(latinDirectory.isValid());
+			auto latinTrack = makeTrack(QStringLiteral("Blinding Lights"), QStringLiteral("The Weeknd"), 0);
+			latinTrack.filePath = latinDirectory.filePath(QStringLiteral("track.flac"));
+			const auto compact = latinDirectory.filePath(
+				QStringLiteral("theweeknd-blindinglights.LRC"));
+			QVERIFY(writeLrc(compact));
+			QCOMPARE(LyricsRepository::findLocalLyricsFile(latinTrack), compact);
 		}
 
 		void repositoryReturnsLocalLyricsSynchronously()
@@ -312,7 +370,7 @@ class TestCore :
 			audio.write("audio");
 			audio.close();
 
-			QFile lyrics(directory.filePath(QStringLiteral("song.lrc")));
+			QFile lyrics(directory.filePath(QStringLiteral("Artist - Song.lrc")));
 			QVERIFY(lyrics.open(QIODevice::WriteOnly));
 			lyrics.write("[ar:Local Artist]\n[00:01.00]Local line one\n[00:02.50]Local line two\n");
 			lyrics.close();
@@ -335,7 +393,7 @@ class TestCore :
 			QVERIFY(received.document.isTimed());
 			QCOMPARE(received.document.lines().size(), 2);
 			QVERIFY(received.source.startsWith(QStringLiteral("本地 LRC")));
-			QCOMPARE(received.source, QStringLiteral("本地 LRC · song.lrc"));
+			QCOMPARE(received.source, QStringLiteral("本地 LRC · Artist - Song.lrc"));
 		}
 };
 
