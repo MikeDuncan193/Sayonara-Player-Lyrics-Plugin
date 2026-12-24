@@ -18,6 +18,7 @@
 - **跟随宿主代理**：`QNetworkAccessManager` 使用 Sayonara 设置的 `QNetworkProxy::applicationProxy()`，无需在插件里重复填写代理。
 - **时间轴**：支持 `[mm:ss.xx]`、`[mm:ss.xxx]`、`[mm:ss:xx]`、`[hh:mm:ss.xxx]`、一行多个时间戳、`[offset:]`、`[ti:]`、`[ar:]` 等标签；Enhanced LRC 的 `<mm:ss.xx>` 逐词标记会被移除（当前为逐行同步，不是逐字卡拉 OK）。
 - **交互**：点击已同步歌词跳转播放位置；滚轮浏览歌词，约 3.5 秒后自动回到当前行；纯文本歌词可用滚轮滚动。
+- **窄窗口适配**：长歌词会按可用宽度自动换行；多行显示时整句保持高亮，后续歌词相应下移，不会互相重叠。
 - **校准**：`−0.5s` / `+0.5s` 微调并**按歌曲记忆**偏移；点击中间的偏移量归零。范围 ±60 秒。
 - **手动选择**：`重新匹配` 忽略缓存重新查询 LRCLIB；`本地文件` 可选择任意 `.lrc` / `.txt`。
 - **随主题自适应**：所有绘制使用宿主 `QPalette`，适配 Sayonara 的浅色/深色皮肤；提供加载动画、空状态、错误提示。
@@ -133,12 +134,13 @@ cmake -S . -B build-dev -G Ninja \
 cmake --build build-dev
 
 QT_QPA_PLATFORM=offscreen ./build-dev/sayonara_live_lyrics_tests
+QT_QPA_PLATFORM=offscreen ./build-dev/sayonara_live_lyrics_view_tests
 ./build-dev/sayonara_live_lyrics_preview            # 交互演示
 QT_QPA_PLATFORM=offscreen ./build-dev/sayonara_live_lyrics_preview \
   --width 420 --height 350 --screenshot docs/preview.png
 ```
 
-- 测试覆盖：LRC 多时间戳/排序、`[offset:]` 正负语义、小时和毫秒格式、Enhanced LRC 去除、空行、纯文本/BOM/CRLF、行查找边界、URL 编码、时长/艺人过滤、搜索评分、大小写不敏感的同名 `.lrc` 查找、本地歌词同步返回。
+- 测试覆盖：LRC 多时间戳/排序、`[offset:]` 正负语义、小时和毫秒格式、Enhanced LRC 去除、空行、纯文本/BOM/CRLF、行查找边界、URL 编码、时长/艺人过滤、搜索评分、大小写不敏感的同名 `.lrc` 查找、本地歌词同步返回，以及窄窗口下长歌词换行后的多行渲染回归测试。
 - `preview/Main.cpp` 是一个独立的模拟宿主，不依赖 Sayonara 内部类，用来截图/调试歌词组件。默认加载 `assets/demo-song.lrc`（演示文字为原创占位歌词）。
 - 在无中文系统字体的机器上预览时，可用 `--font /path/to/CJK-font.ttf`，或设置 `SAYONARA_PREVIEW_FONT`；真实 Sayonara 使用系统/桌面字体。
 
@@ -155,12 +157,12 @@ QT_QPA_PLATFORM=offscreen ./build-dev/sayonara_live_lyrics_preview \
 | `src/LiveLyricsPlugin.*` | Qt 插件入口（`Q_PLUGIN_METADATA` + `Q_INTERFACES`） |
 | `patches/sayonara-external-player-plugins.patch` | Sayonara 1.12 的加载器/桥接层/应用注册补丁 |
 | `preview/`, `assets/` | 独立演示程序和演示 LRC |
-| `test/TestCore.cpp` | 核心逻辑单元测试 |
+| `test/` | 核心逻辑单元测试与歌词视图回归测试 |
 | `scripts/integrate-host.sh` | 安全、幂等地应用宿主补丁 |
 
 ## 验证记录
 
-- Qt 6.12.1 与 Qt 5.15.18 两种构建均编译通过，18 个核心单元测试全部通过。
+- Qt 6.12.1 与 Qt 5.15.18 两种构建均编译通过，18 个核心单元测试和 1 个歌词视图回归测试全部通过。
 - 已在 Sayonara Player 1.12.0-stable1 源码上应用补丁并完整编译；在隔离的无头 XDG 环境中启动后，加载器从 `$XDG_DATA_HOME/../lib/sayonara/plugins` 自动发现 `.so`，日志出现 `Loaded external Sayonara plugin "LiveLyrics"` 与 `Initialized external Sayonara plugin "LiveLyrics"`（控件已创建并显示）。
 - 已对真实 LRCLIB 做在线联调：精确匹配返回同步时间轴；故意传入不匹配时长后，`/api/get` 的 404 能自动回退到 `/api/search` 并取得同步歌词。
 

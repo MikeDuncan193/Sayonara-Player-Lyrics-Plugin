@@ -164,6 +164,7 @@ namespace Sayonara::LiveLyrics
 				layout->setTextOption(option);
 				layout->beginLayout();
 
+				qreal lineOffset = 0;
 				while(true)
 				{
 					auto textLine = layout->createLine();
@@ -173,17 +174,14 @@ namespace Sayonara::LiveLyrics
 					}
 
 					textLine.setLineWidth(availableWidth);
+					textLine.setPosition(QPointF(0, lineOffset));
+					lineOffset += textLine.height();
 				}
 
 				layout->endLayout();
 
-				qreal height = 0;
-				for(int lineIndex = 0; lineIndex < layout->lineCount(); ++lineIndex)
-				{
-					height += layout->lineAt(lineIndex).height();
-				}
-
-				if(height <= 0)
+				auto height = lineOffset;
+				if(layout->lineCount() <= 0 || height <= 0)
 				{
 					height = QFontMetricsF(font).height();
 				}

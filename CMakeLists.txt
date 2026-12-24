@@ -97,6 +97,21 @@ if(BUILD_TESTING)
 	)
 
 	add_test(NAME sayonara_live_lyrics_core_tests COMMAND sayonara_live_lyrics_tests)
+
+	add_executable(sayonara_live_lyrics_view_tests
+		test/TestLyricsView.cpp
+	)
+
+	target_link_libraries(sayonara_live_lyrics_view_tests
+		PRIVATE
+			sayonara_live_lyrics_core
+			Qt${QT_VERSION_MAJOR}::Test
+	)
+
+	add_test(NAME sayonara_live_lyrics_view_tests COMMAND sayonara_live_lyrics_view_tests)
+	set_tests_properties(sayonara_live_lyrics_view_tests
+		PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+	)
 endif()
 
 if(BUILD_PREVIEW)

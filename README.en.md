@@ -18,6 +18,7 @@ The light theme automatically uses Sayonara's palette:
 - **Uses the host proxy**: `QNetworkAccessManager` uses Sayonara's `QNetworkProxy::applicationProxy()` setting, so proxies do not need to be configured again in the plugin.
 - **Timestamps**: supports `[mm:ss.xx]`, `[mm:ss.xxx]`, `[mm:ss:xx]`, `[hh:mm:ss.xxx]`, multiple timestamps on one line, `[offset:]`, `[ti:]`, `[ar:]`, and other tags; Enhanced LRC `<mm:ss.xx>` word tags are stripped (sync is line-based, not per-word karaoke).
 - **Interaction**: click a synced lyric line to seek; use the mouse wheel to browse lyrics and automatically return to the current line after about 3.5 seconds; plain lyrics can be scrolled with the wheel.
+- **Narrow-window support**: long lyric lines wrap to the available width; a wrapped line stays highlighted as one block and following lyrics shift down instead of overlapping.
 - **Calibration**: use `−0.5s` / `+0.5s` to fine-tune the offset, which is **remembered per song**; click the offset value in the middle to reset it. Range: ±60 seconds.
 - **Manual selection**: `重新匹配` (Re-match) ignores the cache and queries LRCLIB again; `本地文件` (Local file) lets you choose any `.lrc` / `.txt` file.
 - **Theme-aware**: all painting uses the host `QPalette`, matching Sayonara's light/dark skins; includes a loading animation and empty/error states.
@@ -136,12 +137,13 @@ cmake -S . -B build-dev -G Ninja \
 cmake --build build-dev
 
 QT_QPA_PLATFORM=offscreen ./build-dev/sayonara_live_lyrics_tests
+QT_QPA_PLATFORM=offscreen ./build-dev/sayonara_live_lyrics_view_tests
 ./build-dev/sayonara_live_lyrics_preview            # interactive demo
 QT_QPA_PLATFORM=offscreen ./build-dev/sayonara_live_lyrics_preview \
   --width 420 --height 350 --screenshot docs/preview.png
 ```
 
-- Test coverage: LRC multiple timestamps/ordering, positive and negative `[offset:]` semantics, hour and millisecond formats, Enhanced LRC stripping, empty lines, plain text/BOM/CRLF, line lookup boundaries, URL encoding, duration/artist filtering, search scoring, case-insensitive sidecar `.lrc` lookup, and synchronous delivery of local lyrics.
+- Test coverage: LRC multiple timestamps/ordering, positive and negative `[offset:]` semantics, hour and millisecond formats, Enhanced LRC stripping, empty lines, plain text/BOM/CRLF, line lookup boundaries, URL encoding, duration/artist filtering, search scoring, case-insensitive sidecar `.lrc` lookup, synchronous delivery of local lyrics, and a lyrics-view regression test for wrapped rendering of long lines in a narrow window.
 - `preview/Main.cpp` is a standalone mock host that does not depend on Sayonara's internal classes, for taking screenshots and debugging the lyrics widget. It loads `assets/demo-song.lrc` by default (the demo text is original placeholder lyrics).
 - On machines without system CJK fonts, pass `--font /path/to/CJK-font.ttf` or set `SAYONARA_PREVIEW_FONT` when running the preview; the real Sayonara uses the system/desktop fonts.
 
@@ -158,12 +160,12 @@ QT_QPA_PLATFORM=offscreen ./build-dev/sayonara_live_lyrics_preview \
 | `src/LiveLyricsPlugin.*` | Qt plugin entry point (`Q_PLUGIN_METADATA` + `Q_INTERFACES`) |
 | `patches/sayonara-external-player-plugins.patch` | Loader / bridge / application-registration patch for Sayonara 1.12 |
 | `preview/`, `assets/` | Standalone demo program and demo LRC |
-| `test/TestCore.cpp` | Core logic unit tests |
+| `test/` | Core logic unit tests and lyrics-view regression tests |
 | `scripts/integrate-host.sh` | Safe, idempotent application of the host patch |
 
 ## Verification notes
 
-- Both Qt 6.12.1 and Qt 5.15.18 builds compile successfully, and all 18 core unit tests pass.
+- Both Qt 6.12.1 and Qt 5.15.18 builds compile successfully, and all 18 core unit tests plus the lyrics-view regression test pass.
 - The patch was applied to and built with the full Sayonara Player 1.12.0-stable1 source. Launched in an isolated headless XDG environment, the loader automatically discovered the `.so` from `$XDG_DATA_HOME/../lib/sayonara/plugins`; the logs showed `Loaded external Sayonara plugin "LiveLyrics"` and `Initialized external Sayonara plugin "LiveLyrics"` (the widget was created and shown).
 - Live LRCLIB integration was tested: the exact-match endpoint returned a synchronized timeline; after deliberately supplying a mismatched duration, the 404 from `/api/get` automatically fell back to `/api/search` and returned synchronized lyrics.
 
